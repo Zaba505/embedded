@@ -196,7 +196,7 @@ The budget — 0 bytes per architecture — and the image pairs it compares live
 | Real and host backends interchangeable behind one interface | `hal.zig`'s "an mmio backend and a fake backend are interchangeable" test runs one generic routine over both, asserting the same observable outcome; every backend in this package is asserted to `conform`, and a backend that does not is asserted *not* to |
 | Runtime-free via `comptime`, verified against code size | `dagger call size-check --source=./lib/hal`: 0 bytes on Cortex-M3 and Cortex-A53, byte-identical instruction streams, gated in CI |
 | Architecture-neutral, documented as the prerequisite for host testing / simulation | No CPU, peripheral or address appears in `hal.zig`; the backends are parameterized by register shape and proven on two architectures; [`docs/host-testing.md`][host-testing] records the seam as the prerequisite |
-| Applied to a project whose logic warrants it | **[`arduino-due/blinky`](../../arduino-due/blinky)** ([#42]) — host-tested and 0 B on its real image; the board check is pending. See below |
+| Applied to a project whose logic warrants it | **[`arduino-due/blinky`](../../arduino-due/blinky), on real silicon** ([#42]) — host-tested, 0 B on its real image, verified on the board. See below |
 
 ### The last criterion, honestly
 
@@ -214,11 +214,12 @@ regression is visible by eye. The objection was not argued away; the blinky outg
 
 [#42] moved the blinky's steady-state I/O onto the seam. What that proved, and what it cost:
 
-- **On real silicon — PENDING the board check.** The refactored firmware is built and its image
-  checked, but it has not yet been flashed. It passes when the Due runs it the way its README
-  defines: 1 Hz, still blinking after a power cycle, and `D2` still lights when `D1` is pulled or
-  reversed. That would exercise three of the four contracts on a chip: `digital_out` (`D1`, `D2`),
-  `digital_in` (the sense, active low, and `D1`'s pad) and `clock` (SysTick).
+- **It runs on real silicon.** The refactored firmware was flashed to the Due with bossac 1.7.0 and
+  checked the way its README defines: 1 Hz with `D2` dark, still blinking after a power cycle, and
+  [#44]'s fault injection still fires (`D1`'s jumper pulled, and `D1` reversed, each go dark with
+  `D2` solid within ~2.5 s; refitted and reset, it blinks again). That exercises three of the four
+  contracts on a chip: `digital_out` (`D1`, `D2`), `digital_in` (the sense, active low, and `D1`'s
+  pad) and `clock` (SysTick).
 - **It costs nothing on a real image.** 544 B of `.text` with the seam, 544 B for the same
   algorithm written as register pokes. Inside the main loop the two are identical except for
   register names. It did not start there: comparing two `Level`s (`driven() != level`) cost
