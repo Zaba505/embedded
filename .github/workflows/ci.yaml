@@ -35,6 +35,13 @@ on:
 #   - `Install Dagger CLI` bootstraps the tool the rest of the file uses. A
 #     function cannot install the thing that invokes functions. It is pinned to
 #     DAGGER_VERSION so the bootstrap is as reproducible as the gates it runs.
+#     It installs into ~/.local/bin WITHOUT sudo, deliberately: the runner's
+#     sudo stopped honouring `-E` ("preserving the entire environment is not
+#     supported"), which silently dropped DAGGER_VERSION and BIN_DIR, so the
+#     installer fetched whatever was latest into ./bin and every job failed on
+#     `dagger: command not found`. A user-owned directory needs no environment
+#     to survive a privilege boundary, and `dagger version` printing the pinned
+#     version is the check that the pin actually took.
 #
 # Everything else -- including the plumbing that materializes build artifacts
 # for the gates that take files -- is a function in the `ci` module or one of
@@ -62,8 +69,9 @@ jobs:
       - name: Install Dagger CLI
         run: |
           curl -fsSL https://dl.dagger.io/dagger/install.sh \
-            | DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR=/usr/local/bin sudo -E sh
-          dagger version
+            | DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR="$HOME/.local/bin" sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/dagger" version
 
       - name: 100-column limit
         run: dagger call line-length --source=.
@@ -91,8 +99,9 @@ jobs:
       - name: Install Dagger CLI
         run: |
           curl -fsSL https://dl.dagger.io/dagger/install.sh \
-            | DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR=/usr/local/bin sudo -E sh
-          dagger version
+            | DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR="$HOME/.local/bin" sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/dagger" version
 
       - name: Generated files are not stale
         run: dagger check --generated
@@ -121,8 +130,9 @@ jobs:
       - name: Install Dagger CLI
         run: |
           curl -fsSL https://dl.dagger.io/dagger/install.sh \
-            | DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR=/usr/local/bin sudo -E sh
-          dagger version
+            | DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR="$HOME/.local/bin" sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/dagger" version
 
       - name: Run host tests
         run: dagger call host-test --source=.
@@ -136,8 +146,9 @@ jobs:
       - name: Install Dagger CLI
         run: |
           curl -fsSL https://dl.dagger.io/dagger/install.sh \
-            | DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR=/usr/local/bin sudo -E sh
-          dagger version
+            | DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR="$HOME/.local/bin" sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/dagger" version
 
       # Satisfies the story's "formatting is checked in the pipeline via the
       # zig module's fmt function". It is check-only and never rewrites.
@@ -213,8 +224,9 @@ jobs:
       - name: Install Dagger CLI
         run: |
           curl -fsSL https://dl.dagger.io/dagger/install.sh \
-            | DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR=/usr/local/bin sudo -E sh
-          dagger version
+            | DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR="$HOME/.local/bin" sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/dagger" version
 
       # Same check-only fmt gate as the firmware; never rewrites.
       - name: zig fmt --check
@@ -248,8 +260,9 @@ jobs:
       - name: Install Dagger CLI
         run: |
           curl -fsSL https://dl.dagger.io/dagger/install.sh \
-            | DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR=/usr/local/bin sudo -E sh
-          dagger version
+            | DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR="$HOME/.local/bin" sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/dagger" version
 
       # Same check-only fmt gate as the firmware and lib/assert; never rewrites.
       - name: zig fmt --check
@@ -277,8 +290,9 @@ jobs:
       - name: Install Dagger CLI
         run: |
           curl -fsSL https://dl.dagger.io/dagger/install.sh \
-            | DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR=/usr/local/bin sudo -E sh
-          dagger version
+            | DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR="$HOME/.local/bin" sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/dagger" version
 
       # Same check-only fmt gate as the firmware and the other libraries.
       - name: zig fmt --check
