@@ -87,7 +87,7 @@ pub fn Blinker(comptime Hw: type) type {
         // so the firmware must wait before it is entitled to judge. The wait
         // is BOUNDED BY A COUNTER, never by the sense. resource-budget.md §3
         // derives the floor (3 us, from the sense node's RC) and the ceiling
-        // (the half period); 1 ms sits ~330x above one and 500x below the other.
+        // (the half period); 1 ms sits far above one and 500x below the other.
         pub const settle_ticks: u32 = Clock.ticks_for_ms(1);
         const ticks_per_us: u32 = Clock.ticks_hz / 1_000_000;
         pub const settle_floor_ticks: u32 = 3 * ticks_per_us;

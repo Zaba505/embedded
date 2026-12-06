@@ -1,8 +1,8 @@
 //! Benchmark root: the same logic written as **hand-written register pokes**.
 //!
 //! The control image for `seam.zig`. This is what the firmware would look like
-//! without the seam -- the blinky's style, reaching straight out to the
-//! addresses -- so the `.text` difference between the two is exactly what the
+//! without the seam -- the blinky's style before issue #42, reaching straight
+//! out to the addresses -- so the `.text` difference between the two is what the
 //! abstraction costs. See ../README.md, "Evidence: the seam is free".
 //!
 //! The body of `_start` below is deliberately statement-for-statement identical

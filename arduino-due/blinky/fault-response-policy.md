@@ -26,6 +26,13 @@ Completed from the [repo-wide template](../../docs/fault-response-policy.md).
    - **Detected faults** (the load-verification mismatch, field 5) → **safe state → report → halt.**
      Drive `PD1` low, drive `D2`'s pin `PB26` high, then spin.
 
+   Since [#42] the two halves of the detected response live in different files, on purpose. The
+   *safe state and report*, "drive `PD1` low, then light `D2`", is logic: it is in
+   [`src/blink.zig`](src/blink.zig), goes through `lib/hal`, and a host test checks the end state
+   (`D1` low, `D2` lit) for both a dead load and a stuck pad. The *halt* is policy: `step()`
+   returns the fault, and [`src/main.zig`](src/main.zig) spins. `lib/hal` takes no position on
+   failure, so the choice stays here.
+
    A trapped fault arrives from unknown machine state, so the handler must assume nothing and do the
    least it can. A detected fault is different in kind: it is reached from ordinary code, in the main
    loop, with the peripherals up and known-good — the firmware is not broken, the *world* is. That is
@@ -61,7 +68,7 @@ Completed from the [repo-wide template](../../docs/fault-response-policy.md).
    - **Runtime assertions** — none yet; the flash-cheap assert primitive is [#11]. When added, it
      will halt through this same path, so this policy already defines its behavior.
    - **Load-verification mismatch** — **new, and the only *detected* fault.** After each commanded
-     transition [`src/main.zig`](src/main.zig) climbs the schematic's ladder: the output register
+     transition [`src/blink.zig`](src/blink.zig) climbs the schematic's ladder: the output register
      took the write (`PIO_ODSR`), the pad reached the level (`PIO_PDSR`), and then — after a bounded
      1 ms settle window — the current-sense input on `PA15` agrees that `D1` conducted.
 
@@ -98,9 +105,10 @@ Completed from the [repo-wide template](../../docs/fault-response-policy.md).
      Note what is deliberately **not** claimed: `D2` lighting proves a fault was detected, but `D2`
      staying dark proves nothing at all — see field 7.
 
-6. **Context caveats.** The firmware is **poll-driven, not interrupt-driven**: SysTick is read via
-   its `COUNTFLAG` in the main loop, and the SysTick interrupt vector is wired to the trap precisely
-   so that if it ever fires, the board visibly stops instead of blinking on regardless. No fault is
+6. **Context caveats.** The firmware is **poll-driven, not interrupt-driven**: SysTick's counter is
+   read in the main loop with its interrupt left disabled, and the SysTick vector is wired to the
+   trap precisely so that if it ever fires, the board visibly stops instead of blinking on
+   regardless. No fault is
    expected in interrupt context. Any that occurs still halts, and halting is safe *regardless of
    context* here because no output needs to be driven to reach safety — the handler touches no
    peripheral, so there is no init-order or masked-interrupt hazard to design around.
@@ -143,3 +151,4 @@ Completed from the [repo-wide template](../../docs/fault-response-policy.md).
    different, equally deliberate conclusion.
 
 [#11]: https://github.com/Zaba505/embedded/issues/11
+[#42]: https://github.com/Zaba505/embedded/issues/42

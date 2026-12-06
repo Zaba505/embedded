@@ -16,14 +16,15 @@ shape*, never the definition.
 ## The problem
 
 Deterministic host testing needs one structural property: **the logic must talk to an injected
-world.** The [blinky](../../arduino-due/blinky) is the counter-example, deliberately so —
+world.** Firmware written the way the [blinky](../../arduino-due/blinky) was until
+[#42] —
 
 ```zig
 const PIOB_SODR: *volatile u32 = @ptrFromInt(0x400E1030);
 ```
 
-— and a host test cannot intercept a store to `0x400E1030`. The research study names this the crux
-of the whole simulation question:
+— cannot be host-tested, because a host test cannot intercept a store to `0x400E1030`. The
+research study names this the crux of the whole simulation question:
 
 > "The 'world' (registers, timers, peripherals) must be injected as a dependency rather than reached
 > out to, so a host build can substitute a simulated world. […] Nothing else in DST is reachable
@@ -138,7 +139,7 @@ peripheral that is already alive.
 ## Evidence: the seam is free
 
 [`bench/`](bench) builds the **same logic twice** — [`seam.zig`](bench/seam.zig) through the seam,
-[`direct.zig`](bench/direct.zig) as hand-written register pokes in the blinky's style — for **two
+[`direct.zig`](bench/direct.zig) as hand-written register pokes in the blinky's old style — for **two
 architectures**, at `ReleaseSmall`. Both roots read their addresses and masks from
 [`chip.zig`](bench/chip.zig), so the `.text` difference is the seam and nothing else. The logic is
 small but has real data-dependent control flow (a debounced input, a toggled output, a command read
@@ -195,21 +196,49 @@ The budget — 0 bytes per architecture — and the image pairs it compares live
 | Real and host backends interchangeable behind one interface | `hal.zig`'s "an mmio backend and a fake backend are interchangeable" test runs one generic routine over both, asserting the same observable outcome; every backend in this package is asserted to `conform`, and a backend that does not is asserted *not* to |
 | Runtime-free via `comptime`, verified against code size | `dagger call size-check --source=./lib/hal`: 0 bytes on Cortex-M3 and Cortex-A53, byte-identical instruction streams, gated in CI |
 | Architecture-neutral, documented as the prerequisite for host testing / simulation | No CPU, peripheral or address appears in `hal.zig`; the backends are parameterized by register shape and proven on two architectures; [`docs/host-testing.md`][host-testing] records the seam as the prerequisite |
-| Applied to a project whose logic warrants it | **Not yet, and deliberately.** See below. |
+| Applied to a project whose logic warrants it | **[`arduino-due/blinky`](../../arduino-due/blinky)** ([#42]) — host-tested and 0 B on its real image; the board check is pending. See below |
 
 ### The last criterion, honestly
 
-The project that warrants the seam is the **smart light** — the repo's first genuinely stateful
-system, with a wall switch and a remote both able to change one load over a link that drops bytes.
-Its state-machine story ([#35]) is explicitly the place this pattern lands, and its firmware cannot
-be written yet: under the hardware-first rule ([`CLAUDE.md`](../../CLAUDE.md)) the electrical
-diagrams ([#31]) come first, and they are not committed. Applying the seam to the
-[blinky](../../arduino-due/blinky) instead is exactly what the issue rules out — "not retrofitted
-onto trivial firmware where the seam would be pure overhead."
+When this package shipped, no project warranted it. The [blinky](../../arduino-due/blinky) was a
+straight-line loop, and applying the seam there was exactly what the issue ruled out — "not
+retrofitted onto trivial firmware where the seam would be pure overhead." So what shipped was the
+mechanism, proven on its own: unit-tested on the host, and compiled for two architectures in
+`bench/`, a consumer that never runs.
 
-So what ships here is the mechanism, proven on its own: unit-tested on the host, and compiled
-against two real architectures' register shapes in `bench/`, which is a working consumer even though
-it is not a project. Wiring it into `smart-light/` follows the diagrams.
+Two things changed. [#44] gave the blinky state worth being wrong about: a commanded level, a sensed
+level, a settle window and a mismatch score, checked against each other after every transition.
+That logic is worth testing off hardware, and written against registers it could not be. And the
+seam needed something `bench/` could never give it: a target that had **already worked**, where a
+regression is visible by eye. The objection was not argued away; the blinky outgrew it.
+
+[#42] moved the blinky's steady-state I/O onto the seam. What that proved, and what it cost:
+
+- **On real silicon — PENDING the board check.** The refactored firmware is built and its image
+  checked, but it has not yet been flashed. It passes when the Due runs it the way its README
+  defines: 1 Hz, still blinking after a power cycle, and `D2` still lights when `D1` is pulled or
+  reversed. That would exercise three of the four contracts on a chip: `digital_out` (`D1`, `D2`),
+  `digital_in` (the sense, active low, and `D1`'s pad) and `clock` (SysTick).
+- **It costs nothing on a real image.** 544 B of `.text` with the seam, 544 B for the same
+  algorithm written as register pokes. Inside the main loop the two are identical except for
+  register names. It did not start there: comparing two `Level`s (`driven() != level`) cost
+  2 bytes per comparison, because LLVM turned each into an `EOR` plus a `CMP` where the bool form is
+  one `TEQ`. Comparing `is_high() != on` removed it. `bench/` never compares two levels, so only a
+  real consumer could find this. Worth knowing when you write logic against the seam.
+- **The `clock` contract fit, with one change to the firmware.** SysTick had a short reload, which
+  [`FreeRunningCounter`](mmio.zig)'s `counts_down` precondition rules out. It now reloads at its
+  full 24 bits and the blink is a deadline against the clock. The algorithm change cost 4 bytes,
+  measured on its own before the seam went in.
+- **The blinky is in the host-test gate.** Its logic builds for the host against `fake` and is
+  tested there: one transition per 500 ms of modelled time, and one commanded transition producing
+  one sensed transition inside the settle window. No board, and not an ARM.
+- **Consuming `lib/` from a project needed plumbing.** A `.path` dependency reaches outside the
+  project's directory, which a build handed only that directory cannot see. The `ci` module now
+  mounts a package with exactly the local packages it depends on
+  ([`ci/zigpackage.go`](../../ci/zigpackage.go)), and every future consumer gets that for free.
+
+The smart light ([#35]) is still the project the seam was designed for: a wall switch and a remote
+both changing one load over a link that drops bytes. The blinky does not replace it; it de-risks it.
 
 ## Relationship to the other libraries
 
@@ -220,8 +249,10 @@ it is not a project. Wiring it into `smart-light/` follows the diagrams.
 | [`lib/assert`][assert] | **Handle** it — branch, once and cold, to the project's safe state |
 
 Each takes what it needs as a parameter rather than importing the others, so every library stays
-independently buildable through its own `--source` dir until a full-repo build flow exists — and so
-no library decides another's policy.
+independently buildable through its own `--source` dir, and no library decides another's policy.
+*Projects* do depend on libraries — `arduino-due/blinky` names this one as a `.path` dependency —
+and the `ci` module's `build`, `artifacts` and `host-test` resolve that by mounting each package
+with exactly the local packages it reaches.
 
 ## Layout
 
@@ -239,6 +270,8 @@ no library decides another's policy.
 [#19]: https://github.com/Zaba505/embedded/issues/19
 [#31]: https://github.com/Zaba505/embedded/issues/31
 [#35]: https://github.com/Zaba505/embedded/issues/35
+[#42]: https://github.com/Zaba505/embedded/issues/42
+[#44]: https://github.com/Zaba505/embedded/issues/44
 [assert]: ../assert
 [readback]: ../readback
 [research]: ../../docs/research/tigerbeetle-for-embedded.md

@@ -3,7 +3,7 @@
 A bare-metal Zig blinky for the [Arduino Due](https://docs.arduino.cc/hardware/due/)
 (Atmel SAM3X8E, Cortex-M3). Toggles an **externally wired LED** on `PD1` / digital pin 26 at 1 Hz.
 
-The firmware is small on purpose — 540 bytes — and for most of this project's life the point was the
+The firmware is small on purpose — 544 bytes — and for most of this project's life the point was the
 toolchain: building and flashing go entirely through Dagger modules, with no host-installed Zig and
 no host-installed flashing tool. That is still true. What is no longer true is that the firmware is
 *trivial*: it now holds state about the world that it checks, and can be wrong about.
@@ -165,7 +165,7 @@ report a channel that shares nothing with `D1`, `R1`, `R2`, `R3` or `Q1`. It onl
 never gain a false one. That is why it does not contradict the policy's rejection of a second
 indicator, which was aimed at indicators that claim things are working.
 
-**This is now in the firmware.** [`src/main.zig`](src/main.zig) samples the sense input, decides
+**This is now in the firmware.** [`src/blink.zig`](src/blink.zig) samples the sense input, decides
 what a disagreement means, and drives `D2` — see "The loop no longer assumes it worked" below, and
 the [fault response policy](fault-response-policy.md) for the mismatch decision and its reasoning.
 
@@ -199,9 +199,9 @@ firmware depends on [`lib/hal`](../../lib/hal) through `build.zig.zon` (`.path =
 and a build handed only `arduino-due/blinky` cannot see it. The `ci` module mounts the package and
 exactly the local packages it depends on, nothing else — see [`ci/zigpackage.go`](../../ci/zigpackage.go).
 
-The image is 540 bytes, with `.data` empty and 16 bytes of `.bss` — the state the loop holds about
+The image is 544 bytes, with `.data` empty and 16 bytes of `.bss` — the state the loop holds about
 the load. That figure, the 256 KB flash and 64 KB SRAM0
-ceilings, the 24-bit SysTick reload, and the per-pin current limit below are all collected in this
+ceilings, the 24-bit SysTick counter, and the per-pin current limit below are all collected in this
 project's [resource budget](resource-budget.md), completed from the repo-wide
 [template](../../docs/resource-budget.md) — flash is the scarcest of them, since a `Debug` build
 overflows it while everything else sits orders of magnitude under its ceiling.
@@ -349,8 +349,11 @@ Note its memory map is narrower than Arduino's linker script assumes — see `li
 |---|---|
 | `link.ld` | SAM3X8E memory map; puts `.isr_vector` first in flash bank 0 |
 | `src/start.zig` | Vector table, reset handler, `.data`/`.bss` init, `VTOR` |
-| `src/main.zig` | Watchdog disable, PIOA/B/D setup, SysTick, and the verified blink loop |
-| `build.zig` | Hardcoded `thumb-freestanding-eabi` / `cortex_m3` |
+| `src/main.zig` | Bring-up — watchdog, PIOA/B/D, SysTick — then the poll loop and the halt |
+| `src/blink.zig` | The verified blink, as a non-blocking state machine written against [`lib/hal`](../../lib/hal); and its host tests |
+| `src/board.zig` | The schematic's pin facts as data, and which `lib/hal` backend each line binds to — memory-mapped on the board, a fake on the host |
+| `src/sam3x8e.zig` | The register addresses, from the Atmel CMSIS headers |
+| `build.zig` | Hardcoded `thumb-freestanding-eabi` / `cortex_m3` for the firmware; the host `test` step |
 | `target.json` | The board's memory map and boot convention, for the CI image checker |
 
 `target.json` is the config for the reusable image checker (`dagger call image-check`
@@ -373,7 +376,28 @@ Order matters in `main()`:
 5. Claim `PA15` for the sense and explicitly disable its output driver (`PIO_ODR`). Its internal
    pull-up is left in the enabled state it powers up in; `R3` also pulls the node up, so nothing
    here depends on it either way.
-6. SysTick at `2_000_000` ticks per half period.
+6. **SysTick as a free-running clock:** reload at its full 24 bits (`0xFF_FFFF`), clocked from
+   `MCK`, interrupt left disabled.
+
+That is all bring-up, and all of it is direct register pokes. It happens once, it is entirely
+chip-specific, and it is on the far side of [`lib/hal`](../../lib/hal)'s seam by design. After it,
+`main()` binds `blink.Blinker(board)` and calls its `step()` in a loop until it reports a fault,
+then halts.
+
+### On the seam
+
+Everything that happens after bring-up goes through `lib/hal`: driving `D1` and `D2`, reading
+them back, sampling the sense, reading the clock. `src/blink.zig` names no register and no pin;
+`src/board.zig` binds each line to its memory-mapped backend at the address the schematic and the
+CMSIS headers fix, and it is where the schematic's facts finally sit *as data* (`.mask`,
+`.active_low`) rather than as an open-coded `1 << 26`.
+
+The same source builds for the host, with `board.zig` choosing `lib/hal`'s fakes by
+`builtin.os.tag`, and there the loop is a host test: `dagger call host-test --source=.` runs it with
+no board, on a machine that is not even an ARM. On the board the seam costs **0 bytes** — 544 B
+with it, 544 B for the same algorithm written as register pokes — measured in the
+[resource budget](resource-budget.md) §1, along with the 4 bytes it cost before one comparison
+was rewritten.
 
 ## The loop no longer assumes it worked
 
@@ -391,14 +415,14 @@ because the pad's level is set by the driver, not by the load. They are in there
 rung 1 is the one check that catches the silent no-op this codebase keeps warning about. Only rung 3
 can tell a lit LED from an unplugged one.
 
-Between commanding and judging there is a **bounded 1 ms settle window**, waited out on SysTick and
+Between commanding and judging there is a **bounded 1 ms settle window**, a deadline on SysTick and
 on nothing else. "Spin until the sense agrees" would hang on exactly the failure being detected. The
 window's floor (~3 µs, from `R3`‖pull-up against breadboard capacitance) and ceiling (the 500 ms
 half period) are derived in the [resource budget](resource-budget.md) §3 and guarded by `comptime`
 assertions. Then three samples, spaced 1 µs apart, must agree unanimously.
 
 The firmware holds **16 bytes of state it could be wrong about** — what it commanded, what it last
-sensed, when the settle window closes, and a running score over disagreeing transitions.
+sensed, when the last settle window opened, and a running score over disagreeing transitions.
 
 That last one is not a consecutive-mismatch counter, and the reason is a trap worth knowing: **a
 dead load disagrees only on the *on* transitions and agrees on every *off* one**, since "not
@@ -410,14 +434,17 @@ about **2.5 s**; a one-off glitch decays and is forgotten. Full reasoning in the
 
 What happens on a fault is field 3: drive the load to its safe state, light `D2`, halt.
 
-None of this touches the blink cadence. `waitHalfPeriod` returns on a SysTick wrap that arrives
-every 500 ms regardless of what happens between wraps, so the ~1 ms of verification does not
+None of this touches the blink cadence. The loop never blocks: every wait is a deadline checked
+on the next `step()`. The half period is scheduled from the previous one's start, advanced by
+exactly 500 ms each time and never re-read from the clock, so the ~1 ms of verification does not
 accumulate.
 
 **On the clock:** no PLL is brought up, so `MCK` is still the 4 MHz reset-default RC oscillator.
 (Arduino's `SystemInit()` climbs to 84 MHz; this deliberately does not.) 500 ms is then 2,000,000
-ticks, which fits SysTick's 24-bit reload — at 84 MHz it would not, and would need a software
-divider. Accuracy is the RC oscillator's few percent: fine for a blink, not a time reference.
+ticks. SysTick counts them as a free-running 24-bit clock that wraps every ~4.2 s, and a deadline
+is measurable up to half of that, 2.1 s, which `lib/hal` checks at `comptime`. At 84 MHz 500 ms
+would not fit, and would need a slower clock or a software divider. Accuracy is the RC oscillator's
+few percent: fine for a blink, not a time reference.
 
 ## Verifying it worked
 
@@ -434,7 +461,7 @@ because a device's safe failure state depends on what it controls — is written
 
 **Blinking on `D26`, and `D22` dark.** If the LED on `D22` is the one blinking, the two LED jumpers
 are on each other's pins — swap them rather than changing the firmware, since the schematic, the
-current derivation and `src/main.zig` all agree that `D26` drives the load.
+current derivation and `src/board.zig` all agree that `D26` drives the load.
 
 ### What the two LEDs mean
 

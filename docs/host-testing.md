@@ -84,8 +84,11 @@ What that changes about this document:
   story's to add.
 - **It is applied per project, not universally.** The seam is worth its structure where the logic is
   worth testing off-hardware — a state machine, a protocol, several fallible I/O paths. On trivial
-  firmware it is pure overhead, which is exactly why `arduino-due/blinky` reaches out to its
-  registers directly and should keep doing so.
+  firmware it is pure overhead. [`arduino-due/blinky`](../arduino-due/blinky) was that example
+  until [#44] gave it a closed loop: a commanded level, a sensed level, a settle window and a
+  mismatch score, checked against each other. [#42] then moved its steady-state I/O onto the seam.
+  The firmware is still 544 B, with the seam adding 0 bytes, and the loop is now host-tested.
+  Bring-up (watchdog, clocks, pin muxing) stays direct, on the far side of the seam.
 
 ## How a project contributes
 
@@ -104,13 +107,34 @@ test_step.dependOn(&b.addRunArtifact(tests).step);
 
 There is no central list to edit and no change to the shared gate — onboarding a project's host
 tests is a step in its own `build.zig`, exactly as onboarding the image checker is a `target.json`.
-A project with nothing yet host-runnable — freestanding firmware such as
-[`arduino-due/blinky`](../arduino-due/blinky), whose code is reachable only from the reset vector —
-simply declares no `test` step and is not picked up; its compile-time coverage comes from its
-`build` step instead. [`lib/assert`](../lib/assert), [`lib/readback`](../lib/readback) and
-[`lib/hal`](../lib/hal) are the worked instances.
+A project with nothing yet host-runnable simply declares no `test` step and is not picked up; its
+compile-time coverage comes from its `build` step instead. [`lib/assert`](../lib/assert),
+[`lib/readback`](../lib/readback) and [`lib/hal`](../lib/hal) are the worked library instances.
+
+**Freestanding firmware contributes too, once its logic sits behind the seam.**
+[`arduino-due/blinky`](../arduino-due/blinky) is the worked example. Its `test` step builds
+`src/blink.zig`, the same file the firmware runs, for the host instead of the Cortex-M3, with
+`board.zig` picking `lib/hal`'s fakes by `builtin.os.tag`:
+
+```zig
+const tests = b.addTest(.{
+    .root_source_file = b.path("src/blink.zig"),
+    .target = b.graph.host, // not the firmware's hardcoded thumb target
+    .optimize = .Debug,
+});
+tests.root_module.addImport("hal", b.dependency("hal", .{}).module("hal"));
+```
+
+A project that depends on a `lib/` package names it in `build.zig.zon` as a path dependency
+(`.hal = .{ .path = "../../lib/hal" }`). The gate mounts each package together with exactly the
+local packages it depends on, at their places in the repo, so the relative path resolves as it does
+in a checkout ([`ci/zigpackage.go`](../ci/zigpackage.go)). That is the one change [#42] made to the
+gate. Discovery is untouched; the old gate handed each package only its own directory, so it could
+not build any package with a dependency.
 
 [#8]: https://github.com/Zaba505/embedded/issues/8
 [#18]: https://github.com/Zaba505/embedded/issues/18
 [#19]: https://github.com/Zaba505/embedded/issues/19
+[#42]: https://github.com/Zaba505/embedded/issues/42
+[#44]: https://github.com/Zaba505/embedded/issues/44
 [research]: research/tigerbeetle-for-embedded.md

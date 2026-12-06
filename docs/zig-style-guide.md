@@ -200,7 +200,8 @@ terminate (an event loop, a fault trap), **assert that intent explicitly** rathe
 bare `while (true) {}`. The bare-metal rider splits the rule in two:
 
 - **A spin on a hardware status bit has no iteration count** — it is the bare-metal idiom (e.g. the
-  blinky's `while (SYST_CSR.* & COUNTFLAG == 0) {}`). Bound it *in time* instead, and decide what
+  blinky's `while (SYST_CSR.* & COUNTFLAG == 0) {}`, before #42 replaced its spins with deadlines
+  checked by a non-blocking `step()`). Bound it *in time* instead, and decide what
   happens when the bound blows. The standard hardware answer is a **watchdog** — but whether you
   want one inverts with the device: a project where a visible hang is the *desired* failure disables
   the watchdog on purpose (the blinky does, as its first act); a project acquiring sensor data over
@@ -227,8 +228,11 @@ loop (§4.5): the fewer places that touch hardware, the fewer places a silent-no
 **`[judgment]`** — *"Don't do things directly in reaction to external events. Instead, run at your
 own pace."* On firmware this **is** the polling-vs-interrupt decision, stated as doctrine. Prefer
 **polling**: control flow stays in one place (the main loop), which is deterministic and easy to
-reason about. The blinky polls SysTick's `COUNTFLAG` rather than taking the interrupt, and wires the
-unused SysTick vector to the fault trap so a stray interrupt visibly stops the board.
+reason about. The blinky polls SysTick's counter rather than taking the interrupt, and wires the
+unused SysTick vector to the fault trap so a stray interrupt visibly stops the board. Taken one
+step further, its blink logic never waits at all: each call to `step()` checks a deadline and
+returns. The main loop is the only loop, so a host test can drive the same logic with a fake
+clock.
 
 *The honest carve-out:* polling is not always available. Low-power designs must sleep (`WFI`) and
 wake on interrupt; hard deadlines may demand an ISR. When interrupts are mandatory the rule does not
@@ -430,7 +434,9 @@ compile-time discipline and §4.5's poll-driven control flow be *checked on the 
 touches a peripheral — the logic is written against a contract, and a host backend stands in for the
 register. It costs nothing to do so (0 bytes of `.text`, measured on two architectures), which is
 the only reason it clears §7.1's bound-every-resource bar. Reach for it where a project's logic is
-worth testing off-hardware, not on firmware the size of the blinky, where it would be pure overhead.
+worth testing off-hardware, not on firmware with no logic to test, where it would be pure overhead.
+The blinky crossed that line when it began verifying its load against a sense input (#44). Since
+#42 its loop runs on the seam, with 0 bytes added to its real image.
 
 ---
 
