@@ -15,10 +15,11 @@
   },
   "verify": [
     "dagger call line-length --source=.",
+    "dagger check --generated",
     "dagger call host-test --source=.",
     "dagger call zig fmt --source=./arduino-due/blinky",
-    "dagger call zig build --source=./arduino-due/blinky",
-    "dagger call artifacts --source=./arduino-due/blinky --elf=bin/blinky.elf export --path=./artifacts",
+    "dagger call build --source=. --pkg=arduino-due/blinky",
+    "dagger call artifacts --source=. --pkg=arduino-due/blinky --elf=bin/blinky.elf export --path=./artifacts",
     "dagger call image-check --image=./artifacts/blinky.elf --target=./arduino-due/blinky/target.json",
     "dagger call bossac sam-ba --firmware=./artifacts/blinky.bin --usbip=ci.invalid:3240 --busid=0-0 plan",
     "dagger call zig fmt --source=./lib/assert",
