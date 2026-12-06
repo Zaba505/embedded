@@ -5,19 +5,29 @@ on:
     branches: [main]
   pull_request:
 
-# Module pins live in dagger.json now: the top-level `ci` Dagger module installs
-# the `zig`, `bossac` and `flash` toolchains, pinning the z5labs/devex ones by
-# commit SHA (that repo publishes no tags -- bump them deliberately). So the
-# steps below call `dagger call <fn>` against that module directly, no
+# Module pins live in the Dagger workspace config. dagger.toml installs `ci` (the
+# main module) plus the `zig`, `kicad`, `bossac` and `flash` modules, pinning the
+# z5labs/devex ones by commit SHA (that repo publishes no tags -- bump them
+# deliberately). So the steps below call `dagger call <fn>` directly, with no
 # `-m <ref>@SHA` per step. `flash` is installed for the developer flashing path
 # documented in arduino-due/blinky/README.md; no job here calls it, since
 # nothing in CI has a board attached.
-# DAGGER_VERSION pins the CLI to the engine the module targets; the toolchain
-# feature is experimental in this version, so the CLI is pinned with it.
 #
-# EVERY STEP IN THIS FILE IS A `dagger call`, WITH TWO EXCEPTIONS (#41), and
+# In Dagger v1 each devex SHA appears in TWO files, and they must be bumped
+# together: dagger.toml (what `dagger call zig ...` reaches) and
+# dagger-module.toml (the `ci` module's own dependencies, what its Go code reaches
+# as dag.Zig()). dagger.lock pins everything else -- the Go SDK's helpers and
+# every container image by digest -- and is committed with the code.
+#
+# DAGGER_VERSION pins the CLI to the engine the modules target
+# (`engineVersion` in each dagger-module.toml). v1 is still in beta, so the CLI
+# and the engine move together, and a developer's local CLI should match it.
+#
+# EVERY STEP IN THIS FILE IS A `dagger` COMMAND, WITH TWO EXCEPTIONS (#41), and
 # they are the two that appear in every job -- so they are justified here once
-# rather than five times:
+# rather than in each job. (All but one are `dagger call`; the `generated` job runs
+# `dagger check --generated`, the Go SDK's own staleness check, which is a
+# function too -- just one the SDK ships rather than one this repo wrote.)
 #
 #   - `actions/checkout` puts the repository on disk. Nothing to daggerize:
 #     Dagger's own inputs are host paths, so a checkout is the precondition for
@@ -28,10 +38,11 @@ on:
 #
 # Everything else -- including the plumbing that materializes build artifacts
 # for the gates that take files -- is a function in the `ci` module or one of
-# its toolchains, runnable by a developer with the same single command. Adding
+# the modules installed beside it, runnable by a developer with the same single
+# command. Adding
 # a step that is neither means writing down, here, why it cannot be a function.
 env:
-  DAGGER_VERSION: "0.21.7"
+  DAGGER_VERSION: "1.0.0-beta.31"
   PROJECT: ./arduino-due/blinky
 
 jobs:
@@ -53,6 +64,35 @@ jobs:
 
       - name: 100-column limit
         run: dagger call line-length --source=.
+
+  # Dagger v1 loads a Go module only from generated client code that is
+  # COMMITTED (dagger.gen.go and internal/ under ci/ and daggerverse/bossac/), not
+  # regenerated on the fly the way 0.x did. Committed generated code can drift
+  # from the config and the SDK it came from, so this job re-generates it and fails
+  # if the result differs from what is checked in. The fix for a failure is
+  # `dagger generate` and a commit -- the same command a developer runs locally.
+  #
+  # Two things worth knowing before you hit them. The generated code embeds the
+  # `ci` functions' doc comments, so editing a comment in ci/*.go makes it stale.
+  # And in 1.0.0-beta.31 a stale tree does not fail with a diff: it fails with
+  # `lstat .../daggerverse/zig: no such file or directory` (and the same for
+  # kicad and flash). Those are the REMOTE devex modules, not missing local
+  # directories; the message is the check tripping over them while
+  # re-generating. `dagger generate --no-apply` shows what is actually stale.
+  generated:
+    name: generated code is current
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Dagger CLI
+        run: |
+          curl -fsSL https://dl.dagger.io/dagger/install.sh \
+            | DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR=/usr/local/bin sudo -E sh
+          dagger version
+
+      - name: Generated files are not stale
+        run: dagger check --generated
 
   # The shared host-test gate, and like line-length a repo-wide job rather than
   # one per board: the ci module's host-test function discovers every package

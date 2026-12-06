@@ -103,7 +103,7 @@ type sizeCost struct {
 //  1. Reads the package's budget description (--budget, or bench/size-budget.json
 //     inside --source).
 //  2. Builds the named build step once, at the named optimize mode, through the
-//     zig toolchain pinned in dagger.json -- so the toolchain is the same one
+//     zig module pinned in dagger-module.toml -- so the toolchain is the same one
 //     every other gate uses, and there is no second copy of that pin anywhere.
 //  3. Weighs each named image's section total and prices every cost as
 //     (subject - baseline) / instances.

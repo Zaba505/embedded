@@ -1,0 +1,22 @@
+name = "ci"
+engineVersion = "v1.0.0-beta.31"
+source = "ci"
+
+[runtime]
+source = "go"
+
+[[dependencies]]
+name = "bossac"
+source = "daggerverse/bossac"
+
+[[dependencies]]
+name = "flash"
+source = "github.com/z5labs/devex/daggerverse/flash@bc5cee36080549722c6d3bf02152aa7d46d2dcf3"
+
+[[dependencies]]
+name = "kicad"
+source = "github.com/z5labs/devex/daggerverse/kicad@16f6bda2984d9063e7953b696055964e09375003"
+
+[[dependencies]]
+name = "zig"
+source = "github.com/z5labs/devex/daggerverse/zig@bc5cee36080549722c6d3bf02152aa7d46d2dcf3"

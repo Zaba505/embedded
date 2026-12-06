@@ -1,0 +1,32 @@
+[modules.ci]
+source = "."
+main = true
+
+[modules.bossac]
+legacy-default-path = true
+source = "daggerverse/bossac"
+
+[modules.dagger-go-sdk]
+source = "github.com/dagger/go-sdk@8f3343902a75bac579a1921a4b1a1db24969b740"
+
+[modules.flash]
+legacy-default-path = true
+source = "github.com/z5labs/devex/daggerverse/flash@bc5cee36080549722c6d3bf02152aa7d46d2dcf3"
+
+[modules.kicad]
+legacy-default-path = true
+source = "github.com/z5labs/devex/daggerverse/kicad@16f6bda2984d9063e7953b696055964e09375003"
+
+[modules.zig]
+legacy-default-path = true
+source = "github.com/z5labs/devex/daggerverse/zig@bc5cee36080549722c6d3bf02152aa7d46d2dcf3"
+
+[sdks.go]
+module = "dagger-go-sdk"
+
+[sdks.go.scopes."."]
+clients = ["./daggerverse/bossac", "github.com/z5labs/devex/daggerverse/flash@bc5cee36080549722c6d3bf02152aa7d46d2dcf3", "github.com/z5labs/devex/daggerverse/kicad@16f6bda2984d9063e7953b696055964e09375003", "github.com/z5labs/devex/daggerverse/zig@bc5cee36080549722c6d3bf02152aa7d46d2dcf3"]
+is-module = true
+
+[sdks.go.scopes."daggerverse/bossac"]
+is-module = true

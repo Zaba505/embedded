@@ -22,11 +22,12 @@ dagger call kicad project --source=./arduino-due/blinky/hardware \
   sch svg export --path=./arduino-due/blinky/hardware
 ```
 
-`kicad` is a toolchain pinned by commit SHA in [`dagger.json`](../../dagger.json) like every other,
-so the command carries no module ref and no SHA of its own. `sch svg` plots one file per sheet; this
-design is a single sheet, so the export drops `due-blinky.svg` back into `hardware/` and leaves the
-rest of the directory alone. `dagger call kicad version` reports which KiCad the pin ships — 10.0.4
-at the moment, against a sheet still written in the 9.0 file format, which it reads unchanged.
+`kicad` is a module pinned by commit SHA in the workspace's [`dagger.toml`](../../dagger.toml) like
+every other, so the command carries no module ref and no SHA of its own. `sch svg` plots one file
+per sheet; this design is a single sheet, so the export drops `due-blinky.svg` back into
+`hardware/` and leaves the rest of the directory alone. `dagger call kicad version` reports which
+KiCad the pin ships — 10.0.4 at the moment, against a sheet still written in the 9.0 file format,
+which it reads unchanged.
 
 The same toolchain reaches the rest of `kicad-cli` — `sch pdf`, `sch bom`, `sch netlist`, and
 `sch erc` for the Electrical Rule Check:
@@ -172,9 +173,11 @@ the [fault response policy](fault-response-policy.md) for the mismatch decision 
 
 No host Zig toolchain. The version is pinned by `minimum_zig_version` in `build.zig.zon`, which the
 module reads. Run these — and every `dagger` command in this document — **from the repository
-root**: every toolchain comes from the [`ci`](../../ci) module, which pins each one in
-[`dagger.json`](../../dagger.json), so no command here carries a module ref or a commit SHA of its
-own. These are the same commands CI runs.
+root**: every toolchain comes from a module the workspace pins in
+[`dagger.toml`](../../dagger.toml), beside the [`ci`](../../ci) module, so no command here carries a
+module ref or a commit SHA of its own. These are the same commands CI runs, and they need the Dagger
+CLI version CI pins — `DAGGER_VERSION` in [`ci.yaml`](../../.github/workflows/ci.yaml), a v1 beta.
+An older CLI fails to load the workspace at all.
 
 ```sh
 # Format check (check-only; never rewrites)
@@ -309,7 +312,7 @@ Per the story's original toolchain, using
 [`z5labs/devex//daggerverse/flash`](https://github.com/z5labs/devex/tree/main/daggerverse/flash).
 **Untested here — no probe on hand.**
 
-`flash` is installed as a toolchain in [`dagger.json`](../../dagger.json), pinned to a commit like
+`flash` is installed as a module in [`dagger.toml`](../../dagger.toml), pinned to a commit like
 every other, so these commands carry no module ref and no SHA either — even though nothing in CI
 runs them. A tool used only from a developer's machine is exactly the one that would otherwise
 float, and it is pinned here for the same reason the build toolchain is: an upstream change should
