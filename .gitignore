@@ -10,6 +10,9 @@ zig-out/
 *.kicad_sch-bak
 fp-info-cache
 
+# Per-issue worktrees made by the backlog loop (.claude/backlog.json worktreeDir)
+/.claude/worktrees/
+
 # Build output exported by `dagger call artifacts ... export --path=./artifacts`
 /artifacts/
 

@@ -1,0 +1,42 @@
+{
+  "select": {
+    "label": "story",
+    "milestone": null,
+    "limit": 200,
+    "project": {
+      "owner": "Zaba505",
+      "number": 4,
+      "field": "Project",
+      "value": null
+    }
+  },
+  "dependencies": {
+    "style": "native"
+  },
+  "verify": [
+    "dagger call line-length --source=.",
+    "dagger call host-test --source=.",
+    "dagger call zig fmt --source=./arduino-due/blinky",
+    "dagger call zig build --source=./arduino-due/blinky",
+    "dagger call artifacts --source=./arduino-due/blinky --elf=bin/blinky.elf export --path=./artifacts",
+    "dagger call image-check --image=./artifacts/blinky.elf --target=./arduino-due/blinky/target.json",
+    "dagger call bossac sam-ba --firmware=./artifacts/blinky.bin --usbip=ci.invalid:3240 --busid=0-0 plan",
+    "dagger call zig fmt --source=./lib/assert",
+    "dagger call size-check --source=./lib/assert",
+    "dagger call zig fmt --source=./lib/readback",
+    "dagger call zig fmt --source=./lib/hal",
+    "dagger call size-check --source=./lib/hal"
+  ],
+  "merge": {
+    "label": "auto-merge",
+    "workflow": "auto-merge.yaml"
+  },
+  "review": {
+    "reviewers": ["copilot", "local"],
+    "app": {
+      "idEnv": "ZABA505_REVIEW_APP_ID",
+      "keyEnv": "ZABA505_REVIEW_APP_KEY"
+    }
+  },
+  "worktreeDir": ".claude/worktrees"
+}
