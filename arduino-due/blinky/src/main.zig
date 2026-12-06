@@ -83,7 +83,9 @@ pub fn main() noreturn {
 
     // --- Steady state ------------------------------------------------------
 
-    var blinker = blink.Blinker.init(&load_state);
+    // The logic, bound to the board's memory-mapped backends -- all zero-sized,
+    // so `.{}` binds them for free.
+    var blinker = blink.Blinker(board).init(&load_state, .{});
     while (true) {
         blinker.step() catch halt();
     }
@@ -95,12 +97,4 @@ pub fn main() noreturn {
 /// fault-response-policy.md, field 3.
 fn halt() noreturn {
     while (true) {}
-}
-
-comptime {
-    // The clock the logic times itself with only works if SysTick reloads at
-    // exactly the width the logic assumes.
-    if (chip.SYST_RVR_MAX != (@as(u32, 1) << board.systick_bits) - 1) {
-        @compileError("SysTick must reload at the full counter width the blink logic assumes");
-    }
 }

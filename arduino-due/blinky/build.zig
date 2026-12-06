@@ -23,6 +23,11 @@ pub fn build(b: *std.Build) void {
         "Optimization mode (default: ReleaseSmall; Debug does not fit in flash)",
     ) orelse .ReleaseSmall;
 
+    // The seam. Its module declares no target of its own, so it takes the
+    // target of whatever imports it: the Cortex-M3 for the firmware below, the
+    // host for the tests. That is the whole trick, and it costs nothing here.
+    const hal = b.dependency("hal", .{}).module("hal");
+
     const exe = b.addExecutable(.{
         .name = "blinky.elf",
         .root_source_file = b.path("src/main.zig"),
@@ -31,6 +36,7 @@ pub fn build(b: *std.Build) void {
         // No OS, no threads: keeps TLS and the threading machinery out entirely.
         .single_threaded = true,
     });
+    exe.root_module.addImport("hal", hal);
 
     exe.setLinkerScript(b.path("link.ld"));
 
@@ -39,4 +45,26 @@ pub fn build(b: *std.Build) void {
     exe.entry = .{ .symbol_name = "resetHandler" };
 
     b.installArtifact(exe);
+
+    // --- test: the blink logic, on the host ------------------------------
+    // The same src/blink.zig the firmware runs, built for the machine doing the
+    // building -- not even an ARM -- with board.zig's `builtin.os.tag` switch
+    // binding it to lib/hal's fake backends instead of the registers. No board,
+    // and no change to the logic: that is the seam's thesis, demonstrated on
+    // firmware whose correct behaviour is independently known from hardware.
+    //
+    // Declaring this step is all it takes for the repo's shared host-test gate
+    // (`dagger call host-test --source=.`) to pick the project up.
+    //
+    // Debug, not the firmware's ReleaseSmall: on the host the safety checks are
+    // free, and an overflow in the tick arithmetic should fail a test loudly.
+    const tests = b.addTest(.{
+        .root_source_file = b.path("src/blink.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    });
+    tests.root_module.addImport("hal", hal);
+
+    const test_step = b.step("test", "Run the blink logic's host tests against lib/hal's fakes");
+    test_step.dependOn(&b.addRunArtifact(tests).step);
 }
