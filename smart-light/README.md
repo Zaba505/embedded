@@ -65,8 +65,8 @@ it.** That gap is deliberate: a real 5 V light can replace `D2` with no other ch
 every current on these sheets ambiguous unless it says which it is, so they all do. Where a sheet
 says 1 A it means *the ceiling this switch is built to permit*, never the current flowing today.
 
-The honest cost of that choice: a 62 A MOSFET is switching 9 mA, `PS3` is roughly two hundred times
-the supply `D2` needs, and the star ground buys 2.7 mV of margin where it was drawn to buy 300 mV.
+The honest cost of that choice: a 260 A MOSFET is switching 9 mA, `PS3` is roughly two hundred times
+the supply `D2` needs, and the star ground buys 0.35 mV of margin where it was drawn to buy 38 mV.
 The sheets say so rather than letting the arithmetic imply a load that is not there.
 
 ## The sheets
@@ -79,24 +79,34 @@ sheet. Each firmware story implements against exactly one of them.
 ![Power and ground](hardware/smart-light-power-and-ground.svg)
 
 Three separate 5 V rails that are never bridged, and a **star ground at the load supply's negative
-terminal** with exactly three legs. Q1 switches in about 1 µs and a 300 mm jumper is roughly 0.3 µH,
-so `V = L·di/dt` on a wire shared between the load return and a signal reference gives:
+terminal** with exactly three legs. Q1 switches in about 8 µs (`R1 ∥ R2` = 923 Ω into 8420 pF of
+`Ciss`) and a 300 mm jumper is roughly 0.3 µH, so `V = L·di/dt` on a wire shared between the load
+return and a signal reference gives:
 
 | | Ground bounce | Against the Pi's 0.9 V low-level margin |
 |---|---|---|
-| at the 1 A ceiling | **300 mV** | a third of it, from wiring alone |
-| with `D2` fitted | **2.7 mV** | nothing |
+| at the 1 A ceiling | **38 mV** | 4 % of it, from wiring alone |
+| with `D2` fitted | **0.35 mV** | nothing |
 
-Only the first row justifies a star ground, and it is not the row that applies today. It is drawn
-anyway because grounds are the one thing that cannot be re-planned after the fact — a rig wired star
-from the start survives a real light replacing `D2`, a rig wired as a daisy chain has to come apart
-first — and because the star costs exactly one jumper.
+Neither row is much, and the one that applies today is nothing. The star is drawn anyway, for two
+reasons. The top row is only as small as Q1's edge is slow: the first revision's IRLB8721PbF, with an
+eighth of this `Ciss`, gave 300 mV there, and any faster switch brings that back. And grounds are the
+one thing that cannot be re-planned after the fact — a rig wired star from the start survives a real
+light replacing `D2`, a rig wired as a daisy chain has to come apart first — while the star costs
+exactly one jumper.
 
 ### 3 — Due low-side load switch
 
 ![Due load switch](hardware/smart-light-due-load-switch.svg)
 
-`D24`/`PA15` → 1 kΩ → the gate of an IRLB8721PbF, with `R14` → `D2` on PS3 and a 12 kΩ gate pulldown.
+`D24`/`PA15` → 1 kΩ → the gate of an IRLB3813PbF, with `R14` → `D2` on PS3 and a 12 kΩ gate pulldown.
+
+The sheet first drew the IRLB8721PbF. It was swapped when sourcing found the 8721 obsolete at DigiKey,
+Mouser US and Newark. The IRLB3813PbF is the manufacturer's listed replacement: same TO-220AB, same
+G-D-S pinout, and the **same 1.35 / 2.35 V `V_GS(th)` window**, so every gate argument below carries
+over unchanged. What changed is `Ciss`, 1077 pF → 8420 pF: the gate edge slows from about 1 µs to
+about 8 µs. That costs nothing at the speed a human flips a switch, and it cuts sheet 2's ground
+bounce by the same factor.
 
 The load branch is `+5V_LOAD` → `R14` (330 Ω) → `D2` anode, cathode → Q1's drain:
 
@@ -104,7 +114,7 @@ The load branch is `+5V_LOAD` → `R14` (330 Ω) → `D2` anode, cathode → Q1'
 I = (5.0 V − Vf) / 330 Ω = (5.0 − 2.0) / 330 = 9.1 mA
 ```
 
-Q1's drain-source drop is not in that sum — at 9 mA even a pessimistic 160 mΩ contributes 1.4 mV.
+Q1's drain-source drop is not in that sum — at 9 mA even a pessimistic 26 mΩ contributes 0.24 mV.
 Across the 1.8–2.1 V Vf spread of red LEDs the current lands between 8.8 and 9.7 mA, under half a
 5 mm LED's 20 mA rating. `R14` dissipates 27 mW, `D2` about 18 mW. Anode (long leg, round rim) goes
 to `R14`; cathode (short leg, flat on the rim) to Q1's drain. Backwards, `D2` simply never lights and
@@ -118,7 +128,7 @@ a 50–150 kΩ pull-up fighting the pulldown through R1. With the textbook 100 k
 
 | | | |
 |---|---|---|
-| `R2` = 100 kΩ | `3.3 V × 100k / (50k + 1k + 100k)` | **2.18 V** — above the 1.80 V *typical* gate threshold |
+| `R2` = 100 kΩ | `3.3 V × 100k / (50k + 1k + 100k)` | **2.18 V** — above the 1.90 V *typical* gate threshold |
 | `R2` = 12 kΩ | `3.3 V × 12k / (50k + 1k + 12k)` | **0.63 V** — below the 1.35 V *minimum* threshold, 2× margin |
 
 An unprogrammed board with the 100 kΩ part sits with the MOSFET half-enhanced, dissipating, light
@@ -266,9 +276,9 @@ These are the rows the firmware stories' `resource-budget.md` §4 inherits, from
 | Pi — internal pull-up / pull-down | 50–65 kΩ | same, `RPU` / `RPD` |
 | **Load rail** | 5.0 V, **1.0 A design ceiling** | PS3, this design |
 | Load current, as fitted | 9.1 mA | `D2` via `R14`, sheet 3 |
-| MOSFET `VDS` / `ID` | 30 V / 62 A at `VGS = 10 V` | IRLB8721PbF datasheet |
-| MOSFET `VGS(th)` | 1.35 / 1.80 / 2.35 V (min/typ/max) | same, static characteristics |
-| MOSFET `RDS(on)` | 16 mΩ max at `VGS = 4.5 V` | same |
+| MOSFET `VDS` / `ID` | 30 V / 260 A at `VGS = 10 V` (195 A package limit) | IRLB3813PbF datasheet |
+| MOSFET `VGS(th)` | 1.35 / 1.90 / 2.35 V (min/typ/max) | same, static characteristics |
+| MOSFET `RDS(on)` | 2.6 mΩ max at `VGS = 4.5 V` | same |
 
 Worst-case *actual* draw, for contrast — the system is nowhere near any of these:
 
@@ -281,22 +291,28 @@ Worst-case *actual* draw, for contrast — the system is nowhere near any of the
 | Everything on the Due | < 5 mA | 4 % of the 130 mA device total |
 | `D2`, the light | 9.1 mA | on PS3, through no pin at all |
 
-One number is deliberately *not* asserted. The IRLB8721PbF's lowest guaranteed `RDS(on)` row is at
+One number is deliberately *not* asserted. The IRLB3813PbF's lowest guaranteed `RDS(on)` row is at
 `VGS = 4.5 V`, and this gate network delivers 3.05 V. Rather than quote a number the datasheet does
 not give, sheet 3 shows the margin: `VGS(th)` max is 2.35 V so the part is 0.7 V above threshold at
-the worst corner, figure 3 reads roughly 10 A at `VGS = 3.0 V` — ten times the ceiling — and even at
-a pessimistic ten times the 4.5 V figure a 1 A load dissipates 0.16 W in a part rated 65 W.
+the worst corner, figure 1's `VGS = 3.0 V` curve sits above 10 A from `VDS = 0.1 V` up — ten times
+the ceiling — and even at a pessimistic ten times the 4.5 V figure a 1 A load dissipates 26 mW,
+a 1.6 °C rise with no heatsink.
 
-All of which is an argument about the ceiling, and at 9 mA none of it is stressed: a 62 A MOSFET
+All of which is an argument about the ceiling, and at 9 mA none of it is stressed: a 260 A MOSFET
 switching an LED is a placeholder holding a size open, not engineering. Q1 stays this part so that
 substituting a real light is a one-component change. That is the whole reason, and it is better
 stated than left for the numbers to imply.
 
 ## Bill of materials
 
+**To buy the parts, use [`hardware/BOM.md`](hardware/BOM.md)**. It holds part numbers, distributor
+links, what blinky's leftover stock already covers, the bench consumables the sheets imply but do not
+draw, and the checks to run when the parts arrive. Sourcing lives only there. The table below is the
+schematic's values, mirrored for reading, and the sheets stay the source of truth for both.
+
 | Ref | Value | Note |
 |---|---|---|
-| `Q1` | IRLB8721PbF | logic-level N-channel MOSFET, TO-220AB |
+| `Q1` | IRLB3813PbF | logic-level N-channel MOSFET, TO-220AB |
 | `R1` | 1 kΩ | gate series |
 | `R2` | 12 kΩ | gate pulldown — **do not omit or resize**; see sheet 3 |
 | `R3`, `R5` | 4.7 kΩ | wall-switch and Pi-button pull-ups |
@@ -348,8 +364,8 @@ Every value on these sheets traces to one of:
 - [BCM2835 ARM Peripherals](https://datasheets.raspberrypi.com/bcm2835/bcm2835-peripherals.pdf)
   (Broadcom, 2012) — §6.2
 - [Raspberry Pi documentation, "GPIO and the 40-pin header"](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#gpio-and-the-40-pin-header)
-- [IRLB8721PbF datasheet](https://cdn-shop.adafruit.com/datasheets/irlb8721pbf.pdf), International
-  Rectifier, 2009-04-22
+- [IRLB3813PbF datasheet](https://www.infineon.com/assets/row/public/documents/24/49/infineon-irlb3813-datasheet-en.pdf),
+  International Rectifier, 2009-07-03
 
 Where a datasheet does not guarantee what the design would like it to, the sheet says so and shows
 the margin instead of asserting the number.
