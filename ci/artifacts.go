@@ -19,6 +19,7 @@ package main
 // reads as "the firmware did not build" rather than as a violated invariant.
 
 import (
+	"context"
 	"fmt"
 	"path"
 	"strings"
@@ -29,23 +30,27 @@ import (
 // Artifacts builds a firmware project and returns a directory holding its
 // linked ELF and the raw binary image rendered from it.
 //
-// The build is the same `zig build` the project's own build gate runs, through
-// the same pinned toolchain, so this composition adds no second way to build
-// the firmware -- it reuses the cached one and only renders what the ELF does
-// not already contain.
+// The build is the same one the project's own build gate runs -- this module's
+// Build, through the same pinned toolchain -- so this composition adds no second
+// way to build the firmware: it reuses the cached one and only renders what the
+// ELF does not already contain. Like Build it takes the repository root plus a
+// package path, so firmware that depends on a package under lib/ builds.
 func (m *Ci) Artifacts(
-	// The firmware project to build: the directory holding its build.zig.
-	// Build outputs are ignored to keep the uploaded context small; the sources
-	// themselves are read in full because the zig toolchain needs them.
+	ctx context.Context,
+	// The repository root. Build outputs are ignored to keep the uploaded
+	// context small; only the package and what it depends on are mounted.
 	// +ignore=[".git", "**/zig-out", "**/.zig-cache"]
 	source *dagger.Directory,
+	// The firmware project to build: the directory holding its build.zig,
+	// relative to source, e.g. "arduino-due/blinky".
+	pkg string,
 	// The linked ELF's path inside the build output, e.g. "bin/blinky.elf".
 	// Which artifact is the firmware is the project's business (its build.zig
 	// names it), not this function's to guess.
 	elf string,
 ) (*dagger.Directory, error) {
 	if source == nil {
-		return nil, fmt.Errorf("source is required (the firmware project to build)")
+		return nil, fmt.Errorf("source is required (the repository root)")
 	}
 	if elf == "" {
 		return nil, fmt.Errorf(
@@ -63,7 +68,11 @@ func (m *Ci) Artifacts(
 		)
 	}
 
-	elfFile := dag.Zig().Build(source).File(elf)
+	out, err := m.Build(ctx, source, pkg, "")
+	if err != nil {
+		return nil, err
+	}
+	elfFile := out.File(elf)
 	binFile := dag.Zig().ObjCopy(elfFile, dagger.ZigObjCopyOpts{
 		Format:     "binary",
 		OutputName: binName,

@@ -9,6 +9,9 @@ import (
 // Ci is the module entrypoint; it carries no state.
 type Ci = core.Ci
 
+// CiBuildOpts contains options for Ci.Build
+type CiBuildOpts = core.CiBuildOpts
+
 // CiLineLengthOpts contains options for Ci.LineLength
 type CiLineLengthOpts = core.CiLineLengthOpts
 

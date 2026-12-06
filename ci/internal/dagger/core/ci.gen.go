@@ -42,15 +42,51 @@ func (r *Ci) withLoadedID(q *querybuilder.Selection, id ID) *Ci {
 // Artifacts builds a firmware project and returns a directory holding its
 // linked ELF and the raw binary image rendered from it.
 //
-// The build is the same `zig build` the project's own build gate runs, through
-// the same pinned toolchain, so this composition adds no second way to build
-// the firmware -- it reuses the cached one and only renders what the ELF does
-// not already contain.
-func (r *Ci) Artifacts(source *Directory, elf string) *Directory {
+// The build is the same one the project's own build gate runs -- this module's
+// Build, through the same pinned toolchain -- so this composition adds no second
+// way to build the firmware: it reuses the cached one and only renders what the
+// ELF does not already contain. Like Build it takes the repository root plus a
+// package path, so firmware that depends on a package under lib/ builds.
+func (r *Ci) Artifacts(source *Directory, pkg string, elf string) *Directory {
 	assertNotNil("source", source)
 	q := r.query.Select("artifacts")
 	q = q.Arg("source", source)
+	q = q.Arg("pkg", pkg)
 	q = q.Arg("elf", elf)
+
+	return &Directory{
+		query:     q,
+		refetchID: r.refetchID,
+	}
+}
+
+// CiBuildOpts contains options for Ci.Build
+type CiBuildOpts struct {
+	// Optimize mode passed as -Doptimize=; empty leaves it to the package's
+	// build.zig (the blinky defaults to ReleaseSmall).
+	Optimize string
+}
+
+// Build runs `zig build` for one package of the repository and returns its
+// `zig-out` install directory -- the compile gate for a project, and the build
+// Artifacts renders from.
+//
+// It takes the repository root and the package's path inside it, rather than
+// the package directory alone, so that a package depending on another one here
+// (`.path = "../../lib/hal"`) builds: see zigPackage. For a package with no
+// local dependencies it is the same `zig build` the zig module runs, through
+// the same pinned toolchain.
+func (r *Ci) Build(source *Directory, pkg string, opts ...CiBuildOpts) *Directory {
+	assertNotNil("source", source)
+	q := r.query.Select("build")
+	for i := len(opts) - 1; i >= 0; i-- {
+		// `optimize` optional argument
+		if !querybuilder.IsZeroValue(opts[i].Optimize) {
+			q = q.Arg("optimize", opts[i].Optimize)
+		}
+	}
+	q = q.Arg("source", source)
+	q = q.Arg("pkg", pkg)
 
 	return &Directory{
 		query:     q,
@@ -69,7 +105,9 @@ func (r *Ci) Artifacts(source *Directory, elf string) *Directory {
 //     Dagger modules under daggerverse/ are out of scope.
 //  2. Runs `zig build test` for each, natively for the host, through the same
 //     pinned zig toolchain the rest of the pipeline uses -- so the compile-time
-//     checks and unit tests run identically here and under `dagger call`.
+//     checks and unit tests run identically here and under `dagger call` --
+//     with each package's local path dependencies mounted beside it (see
+//     zigpackage.go), so a project that consumes a lib/ package builds.
 func (r *Ci) HostTest(ctx context.Context, source *Directory) (string, error) {
 	assertNotNil("source", source)
 	if r.hostTest != nil {

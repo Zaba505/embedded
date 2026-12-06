@@ -180,6 +180,13 @@ func invoke(ctx context.Context, parentJSON []byte, parentName string, fnName st
 					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg source", err))
 				}
 			}
+			var pkg string
+			if inputArgs["pkg"] != nil {
+				err = json.Unmarshal([]byte(inputArgs["pkg"]), &pkg)
+				if err != nil {
+					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg pkg", err))
+				}
+			}
 			var elf string
 			if inputArgs["elf"] != nil {
 				err = json.Unmarshal([]byte(inputArgs["elf"]), &elf)
@@ -187,7 +194,35 @@ func invoke(ctx context.Context, parentJSON []byte, parentName string, fnName st
 					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg elf", err))
 				}
 			}
-			return (*Ci).Artifacts(&parent, source, elf)
+			return (*Ci).Artifacts(&parent, ctx, source, pkg, elf)
+		case "Build":
+			var parent Ci
+			err = json.Unmarshal(parentJSON, &parent)
+			if err != nil {
+				panic(fmt.Errorf("%s: %w", "failed to unmarshal parent object", err))
+			}
+			var source *dagger.Directory
+			if inputArgs["source"] != nil {
+				err = json.Unmarshal([]byte(inputArgs["source"]), &source)
+				if err != nil {
+					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg source", err))
+				}
+			}
+			var pkg string
+			if inputArgs["pkg"] != nil {
+				err = json.Unmarshal([]byte(inputArgs["pkg"]), &pkg)
+				if err != nil {
+					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg pkg", err))
+				}
+			}
+			var optimize string
+			if inputArgs["optimize"] != nil {
+				err = json.Unmarshal([]byte(inputArgs["optimize"]), &optimize)
+				if err != nil {
+					panic(fmt.Errorf("%s: %w", "failed to unmarshal input arg optimize", err))
+				}
+			}
+			return (*Ci).Build(&parent, ctx, source, pkg, optimize)
 		case "HostTest":
 			var parent Ci
 			err = json.Unmarshal(parentJSON, &parent)
@@ -276,16 +311,25 @@ func invoke(ctx context.Context, parentJSON []byte, parentName string, fnName st
 					WithFunction(
 						dag.Function("Artifacts",
 							dag.TypeDef().WithObject("Directory")).
-							WithDescription("Artifacts builds a firmware project and returns a directory holding its\nlinked ELF and the raw binary image rendered from it.\n\nThe build is the same `zig build` the project's own build gate runs, through\nthe same pinned toolchain, so this composition adds no second way to build\nthe firmware -- it reuses the cached one and only renders what the ELF does\nnot already contain.").
-							WithSourceMap(dag.SourceMap("artifacts.go", 36, 1)).
-							WithArg("source", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{Description: "The firmware project to build: the directory holding its build.zig.\nBuild outputs are ignored to keep the uploaded context small; the sources\nthemselves are read in full because the zig toolchain needs them.", SourceMap: dag.SourceMap("artifacts.go", 41, 2), Ignore: []string{".git", "**/zig-out", "**/.zig-cache"}}).
-							WithArg("elf", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{Description: "The linked ELF's path inside the build output, e.g. \"bin/blinky.elf\".\nWhich artifact is the firmware is the project's business (its build.zig\nnames it), not this function's to guess.", SourceMap: dag.SourceMap("artifacts.go", 45, 2)})).
+							WithDescription("Artifacts builds a firmware project and returns a directory holding its\nlinked ELF and the raw binary image rendered from it.\n\nThe build is the same one the project's own build gate runs -- this module's\nBuild, through the same pinned toolchain -- so this composition adds no second\nway to build the firmware: it reuses the cached one and only renders what the\nELF does not already contain. Like Build it takes the repository root plus a\npackage path, so firmware that depends on a package under lib/ builds.").
+							WithSourceMap(dag.SourceMap("artifacts.go", 38, 1)).
+							WithArg("source", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{Description: "The repository root. Build outputs are ignored to keep the uploaded\ncontext small; only the package and what it depends on are mounted.", SourceMap: dag.SourceMap("artifacts.go", 43, 2), Ignore: []string{".git", "**/zig-out", "**/.zig-cache"}}).
+							WithArg("pkg", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{Description: "The firmware project to build: the directory holding its build.zig,\nrelative to source, e.g. \"arduino-due/blinky\".", SourceMap: dag.SourceMap("artifacts.go", 46, 2)}).
+							WithArg("elf", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{Description: "The linked ELF's path inside the build output, e.g. \"bin/blinky.elf\".\nWhich artifact is the firmware is the project's business (its build.zig\nnames it), not this function's to guess.", SourceMap: dag.SourceMap("artifacts.go", 50, 2)})).
+					WithFunction(
+						dag.Function("Build",
+							dag.TypeDef().WithObject("Directory")).
+							WithDescription("Build runs `zig build` for one package of the repository and returns its\n`zig-out` install directory -- the compile gate for a project, and the build\nArtifacts renders from.\n\nIt takes the repository root and the package's path inside it, rather than\nthe package directory alone, so that a package depending on another one here\n(`.path = \"../../lib/hal\"`) builds: see zigPackage. For a package with no\nlocal dependencies it is the same `zig build` the zig module runs, through\nthe same pinned toolchain.").
+							WithSourceMap(dag.SourceMap("zigpackage.go", 168, 1)).
+							WithArg("source", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{Description: "The repository root. Build outputs are ignored to keep the uploaded\ncontext small; only the package and what it depends on are mounted.", SourceMap: dag.SourceMap("zigpackage.go", 173, 2), Ignore: []string{".git", "**/zig-out", "**/.zig-cache"}}).
+							WithArg("pkg", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind), dagger.FunctionWithArgOpts{Description: "The package to build: the directory holding its build.zig, relative to\nsource, e.g. \"arduino-due/blinky\".", SourceMap: dag.SourceMap("zigpackage.go", 176, 2)}).
+							WithArg("optimize", dag.TypeDef().WithKind(dagger.TypeDefKindStringKind).WithOptional(true), dagger.FunctionWithArgOpts{Description: "Optimize mode passed as -Doptimize=; empty leaves it to the package's\nbuild.zig (the blinky defaults to ReleaseSmall).", SourceMap: dag.SourceMap("zigpackage.go", 180, 2)})).
 					WithFunction(
 						dag.Function("HostTest",
 							dag.TypeDef().WithKind(dagger.TypeDefKindStringKind)).
-							WithDescription("HostTest runs the target-independent tests of every contributing package on\nthe host and fails, listing every package that failed at once, if any test\nfails. Otherwise it returns a report of what ran.\n\nWHAT IT DOES\n\n 1. Discovers contributing packages: every build.zig in the repo that\n    declares a `test` step (see the file header for the contract). The Go\n    Dagger modules under daggerverse/ are out of scope.\n 2. Runs `zig build test` for each, natively for the host, through the same\n    pinned zig toolchain the rest of the pipeline uses -- so the compile-time\n    checks and unit tests run identically here and under `dagger call`.").
-							WithSourceMap(dag.SourceMap("hosttest.go", 63, 1)).
-							WithArg("source", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{Description: "The repository root to scan for contributing packages. Build outputs are\nignored to keep the uploaded context small; the packages themselves are\nread in full because the zig toolchain needs their sources to build.", SourceMap: dag.SourceMap("hosttest.go", 69, 2), Ignore: []string{".git", "**/zig-out", "**/.zig-cache"}})).
+							WithDescription("HostTest runs the target-independent tests of every contributing package on\nthe host and fails, listing every package that failed at once, if any test\nfails. Otherwise it returns a report of what ran.\n\nWHAT IT DOES\n\n 1. Discovers contributing packages: every build.zig in the repo that\n    declares a `test` step (see the file header for the contract). The Go\n    Dagger modules under daggerverse/ are out of scope.\n 2. Runs `zig build test` for each, natively for the host, through the same\n    pinned zig toolchain the rest of the pipeline uses -- so the compile-time\n    checks and unit tests run identically here and under `dagger call` --\n    with each package's local path dependencies mounted beside it (see\n    zigpackage.go), so a project that consumes a lib/ package builds.").
+							WithSourceMap(dag.SourceMap("hosttest.go", 67, 1)).
+							WithArg("source", dag.TypeDef().WithObject("Directory"), dagger.FunctionWithArgOpts{Description: "The repository root to scan for contributing packages. Build outputs are\nignored to keep the uploaded context small; the packages themselves are\nread in full because the zig toolchain needs their sources to build.", SourceMap: dag.SourceMap("hosttest.go", 73, 2), Ignore: []string{".git", "**/zig-out", "**/.zig-cache"}})).
 					WithFunction(
 						dag.Function("ImageCheck",
 							dag.TypeDef().WithKind(dagger.TypeDefKindStringKind)).

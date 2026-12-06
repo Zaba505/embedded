@@ -184,12 +184,20 @@ An older CLI fails to load the workspace at all.
 dagger call zig fmt --source=./arduino-due/blinky
 
 # Build, and export both artifacts: the ELF, and the raw image bossac wants
-dagger call artifacts --source=./arduino-due/blinky --elf=bin/blinky.elf \
+dagger call artifacts --source=. --pkg=arduino-due/blinky --elf=bin/blinky.elf \
   export --path=./artifacts
 
 # Footprint
 dagger call zig size --input=./artifacts/blinky.elf flash
+
+# Host tests: the blink logic, built for this machine against lib/hal's fakes
+dagger call host-test --source=.
 ```
+
+`artifacts` takes the repository root plus `--pkg` rather than this directory alone, because the
+firmware depends on [`lib/hal`](../../lib/hal) through `build.zig.zon` (`.path = "../../lib/hal"`),
+and a build handed only `arduino-due/blinky` cannot see it. The `ci` module mounts the package and
+exactly the local packages it depends on, nothing else — see [`ci/zigpackage.go`](../../ci/zigpackage.go).
 
 The image is 540 bytes, with `.data` empty and 16 bytes of `.bss` — the state the loop holds about
 the load. That figure, the 256 KB flash and 64 KB SRAM0
