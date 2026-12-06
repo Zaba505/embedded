@@ -298,8 +298,11 @@ pub const FreeRunningCounterConfig = struct {
     /// **Precondition when set:** the counter must reload at its full width, so
     /// that the reversed value advances by one per tick modulo the same range.
     /// A SysTick programmed with a short reload -- the usual arrangement, and
-    /// what the blinky does -- does not satisfy this and is not a clock; it is
-    /// a periodic tick source, which is a different thing to model.
+    /// what the blinky did until issue #42 -- does not satisfy this and is not
+    /// a clock; it is a periodic tick source, which is a different thing to
+    /// model. The blinky now reloads SysTick at 0xFF_FFFF and asserts at
+    /// comptime that the reload matches the width declared here
+    /// (arduino-due/blinky/src/board.zig).
     counts_down: bool = false,
 };
 

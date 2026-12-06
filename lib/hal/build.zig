@@ -9,11 +9,18 @@ pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    // Export the seam as a module so any project can depend on it once a
-    // full-repo build flow exists:
+    // Export the seam as a module so any project can depend on it. The first
+    // consumer outside this package is arduino-due/blinky (issue #42), which
+    // names it in its build.zig.zon as `.hal = .{ .path = "../../lib/hal" }`
+    // and then:
     //
     //     const hal_dep = b.dependency("hal", .{});
     //     exe.root_module.addImport("hal", hal_dep.module("hal"));
+    //
+    // A path dependency reaches outside the consumer's directory, so the ci
+    // module's build/artifacts/host-test take the repo root plus a package path
+    // and mount the package with exactly the local packages it depends on
+    // (ci/zigpackage.go). A build handed only the consumer's directory fails.
     //
     // then, at the use site, bind the logic to whichever backend the build is
     // for -- the whole point of the seam:

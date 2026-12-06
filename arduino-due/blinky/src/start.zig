@@ -52,9 +52,10 @@ export const vector_table: VectorTable linksection(".isr_vector") = .{
     .debug_mon = &defaultHandler,
     .reserved1 = 0,
     .pend_sv = &defaultHandler,
-    // SysTick is polled via COUNTFLAG rather than interrupt-driven, so this
-    // handler should never fire. It is wired to the trap loop so that if it
-    // ever does, the board visibly stops instead of blinking on regardless.
+    // SysTick is read as a free-running clock with its interrupt (TICKINT)
+    // left disabled, so this handler should never fire. It is wired to the
+    // trap loop so that if it ever does, the board visibly stops instead of
+    // blinking on regardless.
     .sys_tick = &defaultHandler,
 };
 

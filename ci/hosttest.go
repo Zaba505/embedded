@@ -28,8 +28,10 @@ package main
 //	step named `test` in its build.zig -- the same step `zig build test` runs.
 //	No central registry and no edit to this gate; onboarding is a step in your
 //	own build.zig, exactly as onboarding the image checker is a target.json.
-//	A project with no such step (e.g. freestanding firmware with nothing yet
-//	host-runnable, like arduino-due/blinky) is simply not picked up.
+//	A project with no such step is simply not picked up. Freestanding firmware
+//	contributes too, once its logic sits behind lib/hal's seam: its `test` step
+//	builds that logic for the host against the fake backends, as
+//	arduino-due/blinky's does.
 
 import (
 	"context"
@@ -59,7 +61,9 @@ const testStepMarker = `b.step("test"`
 //     Dagger modules under daggerverse/ are out of scope.
 //  2. Runs `zig build test` for each, natively for the host, through the same
 //     pinned zig toolchain the rest of the pipeline uses -- so the compile-time
-//     checks and unit tests run identically here and under `dagger call`.
+//     checks and unit tests run identically here and under `dagger call` --
+//     with each package's local path dependencies mounted beside it (see
+//     zigpackage.go), so a project that consumes a lib/ package builds.
 func (m *Ci) HostTest(
 	ctx context.Context,
 	// The repository root to scan for contributing packages. Build outputs are
@@ -107,8 +111,19 @@ func (m *Ci) HostTest(
 		passed   []string
 		failures []string
 	)
+	//
+	// Each package runs with its local path dependencies in reach (zigPackage),
+	// not with its own directory alone. That is the one change issue #42 made to
+	// this gate, and it is plumbing rather than policy: discovery is untouched --
+	// a package still opts in with a `test` step and nothing else -- but the first
+	// package to depend on another one here (arduino-due/blinky on lib/hal) could
+	// not otherwise have been built at all.
 	for _, pkg := range packages {
-		if _, err := dag.Zig().Test(ctx, source.Directory(pkg)); err != nil {
+		ctr, err := zigPackage(ctx, source, pkg)
+		if err == nil {
+			_, err = ctr.WithExec([]string{"zig", "build", "test"}).Stdout(ctx)
+		}
+		if err != nil {
 			failures = append(failures, fmt.Sprintf("  %s: FAILED\n%s", pkg, indentLines(err.Error())))
 			continue
 		}

@@ -25,7 +25,7 @@ import (
 )
 
 // busyboxRef is a byte-reading utility image, pinned by digest for the same
-// reason dagger.json pins the toolchains: a floating tag would let an upstream
+// reason the workspace pins its modules: a floating tag would let an upstream
 // change alter a gate with no commit here to point at. It is used only to read a
 // file's raw bytes (see readArtifact); the checking is all Go.
 const busyboxRef = "busybox:1.37@sha256:" +

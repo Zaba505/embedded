@@ -5,9 +5,10 @@
 //! ## Why a seam at all
 //!
 //! Deterministic host testing and simulation need one structural property: the
-//! logic must talk to an *injected* world. The blinky is the counter-example,
-//! deliberately so -- it reaches straight out with `@ptrFromInt(0x400E1030)`,
-//! and a host test cannot intercept a store to `0x400E1030`. The research study
+//! logic must talk to an *injected* world. Logic that reaches straight out with
+//! `@ptrFromInt(0x400E1030)` -- as the blinky did until issue #42 moved it onto
+//! this seam -- cannot be host-tested, because a host test cannot intercept a
+//! store to `0x400E1030`. The research study
 //! calls this the crux: "the 'world' (registers, timers, peripherals) must be
 //! injected as a dependency rather than reached out to, so a host build can
 //! substitute a simulated world. Nothing else in DST is reachable until it

@@ -4,8 +4,9 @@ Completed from the [repo-wide template](../../docs/resource-budget.md).
 
 **Target & provenance.** Arduino Due — Atmel **SAM3X8E**, ARM **Cortex-M3**. The ceilings below come
 from the linker script [`link.ld`](link.ld) (which was itself checked against the probe-rs target
-registry, `dagger -m .../flash call chip-info --chip ATSAM3X8E`), the SysTick and clock constants in
-[`src/main.zig`](src/main.zig), and the SAM3X datasheet for the electrical limits. The firmware is a
+registry, `dagger call flash chip-info --chip=ATSAM3X8E`), the clock and SysTick facts in
+[`src/board.zig`](src/board.zig), the timing constants in [`src/blink.zig`](src/blink.zig), and the
+SAM3X datasheet for the electrical limits. The firmware is a
 single externally-wired LED on `PD1` toggled at 1 Hz, and — new with this story — a closed loop that
 verifies each transition against the current-sense feedback path before trusting it. Every resource
 but flash still sits far under its ceiling; the sketch's real value here is documenting *why* — see
@@ -17,7 +18,7 @@ the [README](README.md).
 |---|---|---|
 | Ceiling | **256 KB** (`0x00080000`–`0x000C0000`, flash bank 0) | [`link.ld`](link.ld) `rom` region; probe-rs registry |
 | Budget | fit bank 0 **in `ReleaseSmall`** | [`build.zig`](build.zig) default optimize mode |
-| Actual | **540 B** (`.text` = `0x21C`; `.data` 0 B, `.bss` 16 B) | `size` verb / [README](README.md) |
+| Actual | **544 B** (`.text` = `0x220`; `.data` 0 B, `.bss` 16 B) | `size` verb / [README](README.md) |
 | Headroom | **~255.5 KB** (~99.8%) | ceiling − actual |
 
 **The baseline moved: 240 B → 540 B.** Closing the loop more than doubled the image, and that is
@@ -25,9 +26,38 @@ worth naming rather than waving through — it is what verification costs on a p
 The 300 B buys three PIO controllers brought up instead of one, the two cheap register-readback
 rungs, the bounded settle window with its modular tick arithmetic, three spaced samples, the
 mismatch integrator, and the fault path. Against a 256 KB ceiling it rounds to nothing; the figure
-matters as a *ratio*, not as a threat, and it is the number
-[issue #42](https://github.com/Zaba505/embedded/issues/42) will compare its hardware-abstraction
-seam against.
+matters as a *ratio*, not as a threat.
+
+### 540 B → 544 B: what the hardware-abstraction seam cost
+
+[Issue #42](https://github.com/Zaba505/embedded/issues/42) moved the steady-state I/O onto
+[`lib/hal`](../../lib/hal). Doing that also changed the timing mechanism (§3), so the delta is
+reported in two parts, each measured on its own commit. One blended number would not say whether
+the seam costs anything.
+
+| Build | `.text` | Δ | What changed |
+|---|---|---|---|
+| Before #42 | **540 B** | — | Periodic SysTick polled for `COUNTFLAG`; blocking waits; direct registers |
+| Algorithm only | **544 B** | **+4 B** | Free-running SysTick, non-blocking `step()` machine; **still direct registers** |
+| Algorithm + seam (ships) | **544 B** | **+0 B** | The same logic over `lib/hal`; bound by `builtin.os.tag` |
+
+All three are `ReleaseSmall`, built through `dagger call artifacts` and weighed with
+`dagger call zig size … text`. `.data` stays 0 and `.bss` stays 16 B in every row: the step
+machine's working fields (`due_at`, phase, sample count) live in registers, not RAM.
+
+- **The algorithm cost 4 bytes.** That pays for the drift-free deadline schedule, the
+  non-blocking phases, and the clock normalisation a down-counter needs.
+- **The seam costs 0 bytes, but not byte-for-byte.** Disassembled side by side, the main loop is
+  identical except for register names. Before the loop, one constant 1 is reloaded once from the
+  stack where the direct build uses a same-size `mov`, and two instructions are scheduled
+  differently.
+- **The first version of the seam cost 4 bytes, and the measurement is what found it.** Comparing
+  two `hal.Level`s for rungs 1 and 2 (`driven() != level`) made LLVM turn each test into
+  `on == (bit ^ 1)`: an `EOR` against a register holding 1, then a `CMP`, where the direct bool
+  comparison is one `TEQ`. Two bytes per rung. Comparing `is_high() != on` folds back to `TEQ`;
+  the call site in `src/blink.zig` says why. It is the same kind of finding as `Level`'s `u8` tag
+  in `lib/hal`: nothing in the source hints at it, and `lib/hal`'s own size gate never compares two
+  levels, so only a real consumer could surface it.
 
 Build mode *is* the wall, not code size. The 256 KB region is bank 0 only — Arduino's own script
 declares 512 KB, but bank 1 is not exposed as programmable NVM, and a blinky has no use for it. The
@@ -47,9 +77,10 @@ the linker: a build that overflows `rom` fails to link rather than producing a t
 
 **This row went live with the feedback path.** It read `.bss` **0 B** for the whole life of the
 project until the firmware acquired something it could be wrong about. The 16 B is one
-`LoadState` — four `u32`s: the commanded level, the last sensed level, the settle deadline, and the
-leaky-bucket mismatch score. That is the entire static footprint, and it is *deliberately* in memory
-rather than in registers: the fault response is a halt, the
+`LoadState` — four `u32`s: the commanded level, the last sensed level, the clock reading at which
+the last settle window opened, and the leaky-bucket mismatch score. That is the entire static
+footprint, and it is *deliberately* in memory rather than in registers: the fault response is a
+halt, the
 [fault response policy](fault-response-policy.md) sends you to an SWD probe to learn why, and state
 the optimiser had kept in registers would not survive to be read. It is reached through a `volatile`
 pointer for exactly that reason.
@@ -59,8 +90,8 @@ Nothing else is static, and there is still **no heap** — freestanding Zig link
 64 KB is available to the **stack**, which is the only RAM consumer and the only risk. The Cortex-M3
 has no MMU and no guard page, so a runaway stack would corrupt `.data`/`.bss` silently — but the
 call graph is a bounded, non-recursive chain
-(`resetHandler` → `main` → `commandAndVerify` → `awaitSettle` → `awaitTicks` → `elapsedSince`, all
-tiny leaf-ish frames and still non-recursive), so peak depth is a few dozen bytes against a 64 KB
+(`resetHandler` → `main` → `Blinker.step` → `command` / `sample`, all inlined into `main` at
+`ReleaseSmall`, and still non-recursive), so peak depth is a few dozen bytes against a 64 KB
 region. `_estack` is pinned to the top of `ram` in [`link.ld`](link.ld). The **heap: none** line
 matters for the future: the moment a project here reaches for an allocator (a `steth-*` audio
 buffer, say) this row goes live and needs a real static budget.
@@ -69,27 +100,56 @@ buffer, say) this row goes live and needs a real static budget.
 
 | | Value | Source |
 |---|---|---|
-| Core clock | **4 MHz** internal fast RC (`MCK`, reset default — no PLL), accuracy ~few % | [`src/main.zig`](src/main.zig) `MCK_HZ` |
-| Hard deadline(s) | **none** — 1 Hz blink is a soft target; RC-grade accuracy is "fine for a blink, not a time reference" | [`src/main.zig`](src/main.zig) |
-| Counter-width ceiling | SysTick reload is **24-bit**, max **16,777,215** (`0xFF_FFFF`) | ARMv7-M SysTick; [`src/main.zig`](src/main.zig) |
-| Actual / margin | reload = `HALF_PERIOD_TICKS − 1` = **1,999,999** — fits, ~8.4× under the ceiling | [`src/main.zig`](src/main.zig) |
-| **Settle window** | **1 ms** (`SETTLE_TICKS` = 4,000 @ 250 ns/tick) — floor ~3 µs, ceiling 500 ms | [`src/main.zig`](src/main.zig); [schematic](hardware/due-blinky.kicad_sch) |
+| Core clock | **4 MHz** internal fast RC (`MCK`, reset default — no PLL), accuracy ~few % | [`src/board.zig`](src/board.zig) `mck_hz` |
+| Hard deadline(s) | **none** — 1 Hz blink is a soft target; RC-grade accuracy is "fine for a blink, not a time reference" | [`src/board.zig`](src/board.zig) |
+| Counter-width ceiling | SysTick is a **24-bit** counter, reload max **16,777,215** (`0xFF_FFFF`) | ARMv7-M SysTick; [`src/sam3x8e.zig`](src/sam3x8e.zig) |
+| How it is used | reload = **`0xFF_FFFF`**, the full width: a free-running clock that wraps every 2²⁴ ticks ≈ **4.19 s** | [`src/main.zig`](src/main.zig); [`src/board.zig`](src/board.zig) |
+| Measurable interval | **half** the range, 2²³ ticks ≈ **2.10 s** — what a wrapping elapsed-time comparison can tell apart from a wrap | `lib/hal` `Clock.ticks_for_ms` |
+| Actual / margin | half period = **2,000,000** ticks (500 ms) — fits, **~4.2× under** the measurable interval | [`src/blink.zig`](src/blink.zig) |
+| **Settle window** | **1 ms** (`settle_ticks` = 4,000 @ 250 ns/tick) — floor ~3 µs, ceiling 500 ms | [`src/blink.zig`](src/blink.zig); [schematic](hardware/due-blinky.kicad_sch) |
 | Settle margin | **~400× above** the floor, **500× below** the ceiling | derived below |
 
-This is the budget's cleanest win, and it is enforced at **compile time**. 500 ms at 4 MHz is
-2,000,000 ticks, so the reload is 1,999,999 — comfortably inside the 24-bit register. That the clock
-runs at the 4 MHz RC default rather than Arduino's 84 MHz PLL is *because of this ceiling*: at 84 MHz
-the half-period would be 41,999,999 ticks, which overflows 24 bits and would force a software divider.
-The budget is guarded by a `comptime` assertion that costs zero flash and zero cycles and fails the
-build on the developer's machine:
+This is the budget's cleanest win, and it is enforced at **compile time**. It also changed shape in
+[issue #42](https://github.com/Zaba505/embedded/issues/42), and the new arrangement is still
+correct against the 24-bit ceiling. The reasoning:
+
+**Before #42**, SysTick was a *periodic tick source*: reload = 1,999,999, so it wrapped every
+500 ms and the loop polled `COUNTFLAG` for the wrap. The ceiling was the reload register itself, so
+the guard was `HALF_PERIOD_TICKS − 1 ≤ 0xFF_FFFF`, with ~8.4× margin.
+
+**After #42**, SysTick is a *clock*: it reloads at its full 24 bits and the logic reads the counter
+through `lib/hal`'s `FreeRunningCounter`, which needs exactly this arrangement for a down-counter
+(its `counts_down` precondition). The blink is now a deadline, "500 ms elapsed since the last half
+period began", and elapsed time is a wrapping subtraction modulo 2²⁴. That makes the ceiling
+**half** the counter's range, not all of it: an interval longer than 2²³ ticks cannot be told
+apart from a short one that wrapped. So the binding limit is now 8,388,608 ticks rather than
+16,777,215. 2,000,000 still fits with ~4.2× margin. The guard got *stricter*, and it still costs
+zero flash and zero cycles:
+
+- `Clock.ticks_for_ms(500)` in `src/blink.zig` is evaluated at `comptime`, and `lib/hal` fails the
+  build with a message naming the counter width if the interval passes half the range.
+- `src/board.zig` asserts at `comptime` that the reload `main()` programs equals the width the
+  clock backend is told about, since the backend is only a clock if they agree:
 
 ```zig
 comptime {
-    if (HALF_PERIOD_TICKS - 1 > 0xFF_FFFF) {
-        @compileError("SysTick reload exceeds 24 bits; halve the clock or divide in software");
+    if (chip.SYST_RVR_MAX != hal.Clock(Clock).ticks_max) {
+        @compileError("SysTick must reload at the full counter width the blink logic assumes");
     }
 }
 ```
+
+The 4 MHz RC default is still *because of the counter*: at 84 MHz, 500 ms is 42,000,000 ticks,
+past both the old ceiling and the new one, and would need a slower SysTick source or a software
+divider. And the cadence is still drift-free: the half period is scheduled from the previous one's
+start, advanced by exactly 2,000,000 ticks each time, never from whenever the loop got around to
+it.
+
+Why not keep the periodic tick? Two other options were weighed and rejected. A fifth `lib/hal`
+contract for a periodic tick source would have been more seam for one consumer. Leaving timing
+outside the seam entirely would have left the settle window unreachable from a host test, which is
+the proposition the tests exist to check. A full-width reload uses the `clock` contract as written,
+and the algorithm cost 4 bytes (§1).
 
 ### The settle window — a second timing obligation, now real
 
@@ -115,22 +175,31 @@ and it costs 0.2 % of a half period — invisible to the eye. Both bounds are gu
 
 ```zig
 comptime {
-    if (SETTLE_TICKS < SETTLE_FLOOR_TICKS) {
+    if (settle_ticks < settle_floor_ticks) {
         @compileError("settle window is below the sense node's RC response floor; see resource-budget.md §3");
     }
-    if (SETTLE_TICKS + (SAMPLE_COUNT - 1) * SAMPLE_GAP_TICKS >= HALF_PERIOD_TICKS) {
+    if (settle_ticks + (sample_count - 1) * sample_gap_ticks >= half_period_ticks) {
         @compileError("settle window plus sample gaps does not fit inside the 500 ms half period");
     }
 }
 ```
 
-**The obligation is that the wait is bounded by the counter and by nothing else.** `awaitTicks` spins
-on SysTick, never on the sense reading. "Spin until the sense agrees" would hang on precisely the
-failure being detected — a dead `D1` — which is the trap
+**The obligation is that the wait is bounded by the counter and by nothing else.** Since #42 there
+is no spin at all inside the logic: each sample is a deadline on SysTick, checked on the next
+`step()`, and no sense reading can move it. "Spin until the sense agrees" would hang on precisely
+the failure being detected — a dead `D1` — which is the trap
 [style guide §4.2](../../docs/zig-style-guide.md) exists to name. Bounded wait, then a verdict,
-always. The blink cadence is untouched by any of this: `waitHalfPeriod` returns on a SysTick wrap
-that arrives on a fixed 500 ms schedule regardless of what happens between wraps, so the ~1 ms of
-verification does not accumulate.
+always. The settle window opens at the clock reading taken after rungs 1 and 2, so it is a full
+1 ms however late the poll was. The 1 µs sample gaps are lower bounds, and in practice the poll
+loop's own latency is longer than they are. That was already true of the spin waits it replaced.
+The blink cadence is untouched: the half period is scheduled from its own start, not from when
+verification finished, so the ~1 ms of verification does not accumulate.
+
+**Now host-tested.** Because the waits are deadlines rather than spins, a host test drives them
+with `lib/hal`'s fake counter: 5 s of modelled blinking, the settle window, and the 24-bit wrap
+each cost microseconds of real time (`src/blink.zig`, bottom). The test cannot check the timing
+*margins*, since host wall-clock says nothing about the target. It does check that the logic keeps
+to its own deadlines.
 
 ## 4. Electrical / I/O limits
 
@@ -200,7 +269,7 @@ deliberate absences.
 |---|---|---|
 | Ceiling | **2** channels readable without instrumentation — `D1` and `D2` — plus SWD, which needs a probe | [schematic](hardware/due-blinky.kicad_sch) |
 | Budget | at least **one** channel that survives a *load* fault, i.e. shares no component with `D1`'s branch | second-indicator decision, on the schematic |
-| Actual | `D1` (1 Hz blink, or its absence) and `D2` (solid, fault only — **now driven**, by the detected-fault path) — `D2`'s path is disjoint from `D1`/`R1`/`R2`/`R3`/`Q1` | schematic; [`src/main.zig`](src/main.zig) |
+| Actual | `D1` (1 Hz blink, or its absence) and `D2` (solid, fault only — **now driven**, by the detected-fault path) — `D2`'s path is disjoint from `D1`/`R1`/`R2`/`R3`/`Q1` | schematic; [`src/blink.zig`](src/blink.zig) |
 | Headroom | **none spare** — a third channel would cost another pin, another jumper and another part | — |
 
 This row exists because the feedback path created a failure mode the old design could not have had:
@@ -220,9 +289,10 @@ also the no-fault state, so a broken watcher costs an alarm and can never manufa
   entire I/O surface is a handful of register writes plus, per transition, two register readbacks
   and three level polls of the sense input — bounded by construction, and nowhere near a rate worth
   budgeting.
-- **Interrupt latency:** none. The design is **poll-driven, not interrupt-driven** — SysTick is read
-  via `COUNTFLAG` in the main loop, and the one wired interrupt vector (SysTick) points at the fault
-  trap precisely so a spurious interrupt *stops* the board rather than being serviced. There is no ISR
+- **Interrupt latency:** none. The design is **poll-driven, not interrupt-driven** — SysTick's
+  counter is read in the main loop with its interrupt left disabled, and the one wired interrupt
+  vector (SysTick) points at the fault trap precisely so a spurious interrupt *stops* the board
+  rather than being serviced. There is no ISR
   whose latency needs budgeting, and the sense input is a level to sample rather than an edge to catch.
 
 That this list is *almost* empty is the same measurement the [research study](../../docs/research/tigerbeetle-for-embedded.md)

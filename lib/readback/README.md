@@ -100,9 +100,10 @@ catching one, so this is the part to read before reaching for it:
   via a separate status register with `write_status_verify`.
 - **Read-to-clear / read-side-effect registers.** Reading some status registers
   *changes* them — an interrupt-status register that clears the bits it reports,
-  or SysTick's `SYST_CSR`, whose `COUNTFLAG` clears on read. The blinky **relies**
-  on that read to re-arm its poll; a readback there consumes the state you meant
-  to observe. Never point a helper at one.
+  or SysTick's `SYST_CSR`, whose `COUNTFLAG` clears on read. The blinky relied
+  on that read to re-arm its poll until #42 made SysTick a free-running clock; a
+  readback there consumes the state you meant to observe. Never point a helper at
+  one.
 - **Bits hardware owns.** A busy flag, a live FIFO level, a free-running counter
   will not read back what you wrote. Confirm only *your* bits — pass a `mask`
   that excludes the hardware-owned ones.
