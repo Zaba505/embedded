@@ -16,7 +16,6 @@ exists — see [`CLAUDE.md`](CLAUDE.md) for why.
 |---|---|---|
 | [`arduino-due/blinky`](arduino-due/blinky) | Arduino Due (Atmel SAM3X8E) | Bare-metal Zig blinky, built and flashed entirely through Dagger |
 | [`smart-light`](smart-light) | Arduino Due (Atmel SAM3X8E) + bare-metal Raspberry Pi | A wall switch, a light on its own 5 V rail behind a low-side MOSFET, and a Pi that can toggle it over a 3.3 V UART — currently the [KiCad schematics for the whole system](smart-light/hardware), which the firmware stories implement against |
-| [`smart-stethoscope`](smart-stethoscope) | Discontinued "smart" stethoscope (NXP Kinetis MK26) | Reverse-engineering a discontinued digital stethoscope for repair — starting with a non-destructive [device recon & component inventory](smart-stethoscope/docs/recon.md) |
 
 ## Libraries
 
